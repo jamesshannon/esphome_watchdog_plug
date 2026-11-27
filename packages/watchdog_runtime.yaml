@@ -153,7 +153,7 @@ script:
 
                         id(last_probe_result) = "http_" + std::to_string(response->status_code);
                         id(publish_diagnostics)->execute();
-                        id(http_request_failure).execute();
+                        id(make_secondary_request)->execute();
                 on_error:
                   then:
                     - lambda: |-
@@ -161,7 +161,41 @@ script:
                         id(last_http_duration_ms) = 0;
                         id(last_probe_result) = "request_error";
                         id(publish_diagnostics)->execute();
-                        id(http_request_failure).execute();
+                        id(make_secondary_request)->execute();
+
+  # Runs only after the primary probe fails, and can only veto that failure.
+  # The primary has failed on its own for ~20 minutes at a time while the WAN
+  # was up: the TCP handshake to Google completed but the GET was never
+  # acknowledged (AP capture, 2026-11-26). A different operator answering means
+  # the internet is reachable, so the failure is not counted.
+  - id: make_secondary_request
+    mode: single
+    then:
+      # Yield to the main loop between the two synchronous requests, so the
+      # task watchdog is fed before the second one starts.
+      - delay: 1s
+      - http_request.get:
+          # Cloudflare's captive-portal endpoint: plain HTTP and a 204, like the
+          # primary, but a different operator and network.
+          url: http://cp.cloudflare.com/generate_204
+          on_response:
+            then:
+              - lambda: |-
+                  if (response->status_code == 204) {
+                    ESP_LOGW("internet_watchdog", "Primary probe failed (%s) but the secondary returned 204; not counting the failure", id(last_probe_result).c_str());
+                    id(last_probe_result) = "secondary_204";
+                    id(publish_diagnostics)->execute();
+                    id(http_request_success).execute();
+                    return;
+                  }
+
+                  ESP_LOGI("internet_watchdog", "Secondary probe also failed with HTTP %d", response->status_code);
+                  id(http_request_failure).execute();
+          on_error:
+            then:
+              - lambda: |-
+                  ESP_LOGI("internet_watchdog", "Secondary probe also failed with a request error");
+                  id(http_request_failure).execute();
 
   - id: http_request_success
     then:

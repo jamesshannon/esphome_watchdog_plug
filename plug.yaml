@@ -24,7 +24,7 @@ substitutions:
   recovery_grace_seconds: "600"
   max_stage_grace_seconds: "10800"
   max_auto_cycle_stage: "5"
-  failure_threshold: "4"
+  failure_threshold: "35"
   success_threshold: "3"
 
 esphome:
